@@ -32,7 +32,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Vary", "Origin")
 
+    def loopback_host(self):
+        # A DNS-rebinding page reaches this port under its own domain name; refuse it.
+        if self.headers.get("Host") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+            return True
+        self.send_error(403)
+        return False
+
     def do_OPTIONS(self):
+        if not self.loopback_host():
+            return
         self.send_response(204)
         self.cors()
         self.send_header("Access-Control-Allow-Methods", "GET")
@@ -42,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if not self.loopback_host():
+            return
         name = self.path.split("?", 1)[0].lstrip("/")
         if name not in FILES:
             self.send_error(404)
