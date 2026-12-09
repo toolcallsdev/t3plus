@@ -75,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         origin = self.headers.get("Origin") if self.headers else None
-        allowed = "" if origin in ORIGINS else " (no CORS)"
+        allowed = "" if origin in ORIGINS or origin is None else " (no CORS)"
         super().log_message("origin %s%s: " + fmt, origin, allowed, *args)
 
 
