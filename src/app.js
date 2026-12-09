@@ -24,6 +24,7 @@ import { BOT_FEED_POLL_MS, BOT_LIMITS, DEFAULT_BOT_MARKER, DOM_CHECK_THROTTLE_MS
 import { createHomeView } from "./homeWidgets.js";
 import { syncGlassMaterial, clearGlassMaterial } from "./glassMaterial.js";
 import { threadKeyFromPath, threadPath } from "./threadKey.js";
+import { routeHref, routePath } from "./route.js";
 import { DRAFT_DETAILS_ATTRIBUTES, createDraftDetails } from "./draftDetails.js";
 import { createUsageDither } from "./usageDither.js";
 import { createDemoMode } from "./demoMode.js";
@@ -183,14 +184,14 @@ export function createT3Plus(deps) {
     }
     if (!navigate) return false;
     const path = threadPath(key);
-    if (win.location.pathname === path) return true;
+    if (routePath(win) === path) return true;
     // T3's router (TanStack history) follows popstate and reads its entry index
     // from history.state; the next index reads as "forward" to the new path.
     const current = win.history.state && typeof win.history.state === "object" ? win.history.state : {};
     const index = Number(current.__TSR_index);
     const entryKey = Math.random().toString(36).slice(2, 10);
     const next = { ...current, key: entryKey, __TSR_key: entryKey, __TSR_index: Number.isFinite(index) ? index + 1 : 1 };
-    win.history.pushState(next, "", path);
+    win.history.pushState(next, "", routeHref(win, path));
     win.dispatchEvent(new win.PopStateEvent("popstate", { state: next }));
     return true;
   }
@@ -228,7 +229,7 @@ export function createT3Plus(deps) {
     state.botMarker = marker;
     state.bots = bots;
     const shown = demoBots(bots);
-    const routeKey = threadKeyFromPath(win.location.pathname);
+    const routeKey = threadKeyFromPath(routePath(win));
     const plan =
       sidebar.bots && assistantGroup
         ? planAssistantGroup({ scan, group: assistantGroup, bots, feed: state.botFeed, knownBots: state.knownBots, marker, routeKey, view: state.groupView })
@@ -514,7 +515,7 @@ export function createT3Plus(deps) {
   // is a view mode (see settingsSection.js); it closes on any T3 settings link
   // or when the path changes.
   const settingsNav = createSettingsNavItem(doc, () => {
-    settingsOpenAt = win.location.pathname;
+    settingsOpenAt = routePath(win);
     checkDom();
     doc.querySelector(T3_SELECTORS.settingsPageScroll)?.scrollTo?.(0, 0);
   });
@@ -527,7 +528,7 @@ export function createT3Plus(deps) {
     syncSettingsSection();
   }
   function syncSettingsSection() {
-    const path = win.location.pathname;
+    const path = routePath(win);
     if (settingsOpenAt !== null && settingsOpenAt !== path) settingsOpenAt = null;
     const anchor = SETTINGS_ROUTE.test(path) ? findSettingsNavAnchor(doc) : null;
     // Opened from the toolbar icon (…/settings/appearance#t3plus): show t3+ once.
@@ -708,7 +709,7 @@ export function createT3Plus(deps) {
     async selectProfile(id) {
       const exists = id === ALL_PROFILE_ID || state.loaded.config.profiles.some((p) => p.id === id);
       if (!exists) return;
-      const routeKey = threadKeyFromPath(win.location.pathname);
+      const routeKey = threadKeyFromPath(routePath(win));
       const profile = id === ALL_PROFILE_ID ? null : state.loaded.config.profiles.find((p) => p.id === id);
       const target = threadToRestore({
         profileId: id,

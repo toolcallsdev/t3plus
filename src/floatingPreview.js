@@ -1,5 +1,6 @@
 import { T3PLUS, T3_SELECTORS as S } from "./config.js";
 import { createBuilder, setText } from "./dom.js";
+import { routePath } from "./route.js";
 
 const GAP = 12;
 const BAR_HEIGHT = 36;
@@ -59,7 +60,7 @@ export function createFloatingPreview({ win, doc }) {
   let running = false;
   let animationFrame = null;
 
-  const identity = (frame) => `${win.location.pathname}\n${frame.getAttribute(S.previewSourceAttr)}`;
+  const identity = (frame) => `${routePath(win)}\n${frame.getAttribute(S.previewSourceAttr)}`;
   const modeOf = (record) => modes.get(record.key) ?? "compact";
   function remember(record, mode) {
     modes.delete(record.key);
@@ -128,10 +129,10 @@ export function createFloatingPreview({ win, doc }) {
     };
     record.onClick = (event) => {
       if (!close.contains(event.target) || !frame.contains(doc.activeElement)) return;
-      const path = win.location.pathname;
+      const path = routePath(win);
       const timer = win.setTimeout(() => {
         focusTimers.delete(timer);
-        if (!running || win.location.pathname !== path || frame.isConnected) return;
+        if (!running || routePath(win) !== path || frame.isConnected) return;
         if (doc.activeElement === doc.body || frame.contains(doc.activeElement)) {
           column.querySelector(S.composerEditor)?.focus({ preventScroll: true });
         }

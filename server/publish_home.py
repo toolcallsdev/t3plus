@@ -52,7 +52,8 @@ SPEND_DAYS = 62
 # samples are compacted to one per local day below, so this does not grow at
 # the ten-minute polling rate forever.
 HISTORY_DAYS = 8
-NO_WINDOW = 0x08000000
+# CREATE_NO_WINDOW keeps a console from flashing on Windows; other platforms reject the flag.
+NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 # Optional: a loopback service whose read-only GETs (/history, /overview) serve
 # the recorded weekly usage of every Codex account. Without it the Codex pool
 # shows T3's current limits only.

@@ -14,7 +14,7 @@ export const T3_ORIGIN = "https://app.t3.codes";
  * (t3plus.json, t3plus-bots.json, t3plus-home.json), ending in "/".
  * Example: "https://files.example.com/t3plus/". Empty: no feeds.
  */
-export const FEED_BASE = "";
+export const FEED_BASE = "http://127.0.0.1:4379/";
 
 /** Base URL of a compatible task API (docs/setup.md), ending in "/". Empty: no Tasks or Calendar. */
 export const TASKS_BASE = "";
