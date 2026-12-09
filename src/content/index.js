@@ -117,6 +117,10 @@ const app = createT3Plus({
   },
 });
 
+// A host that loads t3+ without the extension (the T3 desktop app's custom
+// frontend) can stop this copy at once instead of reloading the page.
+window.dispatchEvent(new CustomEvent("t3plus:app", { detail: { stop: () => app.stop() } }));
+
 // A fresh install (new version unpacked elsewhere, reinstall, another computer)
 // gets its preferences back, from Chrome Sync or the copy in T3's page storage,
 // before t3+ reads them. See backup.js.
