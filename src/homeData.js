@@ -43,13 +43,16 @@ export function parseHomeFeedText(raw) {
     spend.set(day, Object.fromEntries(Object.entries(byProvider).map(([k, v]) => [k.slice(0, 24), [num(v?.[0]), num(v?.[1])]])));
   }
   const limits = d.limits && typeof d.limits === "object" ? d.limits : {};
-  const claude = (Array.isArray(limits.claude) ? limits.claude : []).slice(0, 8).map((c) => ({
-    id: text(c?.id, 60),
-    label: text(c?.label, 32) || "Claude",
-    plan: text(c?.plan, 40),
-    checkedAt: iso(c?.checkedAt),
-    windows: (Array.isArray(c?.windows) ? c.windows : []).map(cleanWindow).filter(Boolean),
-  }));
+  const pools = (list, fallback) =>
+    (Array.isArray(list) ? list : []).slice(0, 8).map((c) => ({
+      id: text(c?.id, 60),
+      label: text(c?.label, 32) || fallback,
+      plan: text(c?.plan, 40),
+      checkedAt: iso(c?.checkedAt),
+      windows: (Array.isArray(c?.windows) ? c.windows : []).map(cleanWindow).filter(Boolean),
+    }));
+  const claude = pools(limits.claude, "Claude");
+  const gemini = pools(limits.gemini, "Gemini");
   const codex =
     limits.codex && Array.isArray(limits.codex.accounts)
       ? {
@@ -74,8 +77,10 @@ export function parseHomeFeedText(raw) {
     activity,
     spend,
     claude,
+    gemini,
     codex,
     codexSeries: series(d.codexSeries),
+    geminiSeries: series(d.geminiSeries),
     // The optional activity source: AI tokens per day, all providers.
     // {day: [total, {provider: tokens}]}.
     aiActivity: new Map(
@@ -210,6 +215,7 @@ const weeklyRefills = (accounts, weightOf) =>
  * One pool for the chart: current left/cap, recorded line, projection, refills.
  * Codex: every Codex Gateway account's week in Plus weeks (Pro = 10x).
  * Claude: every Claude account's weekly window, 100% each.
+ * Gemini: every Antigravity provider's Gemini Models weekly window, 100% each.
  */
 export function poolModel(feed, kind, now = Date.now(), { back = 3, ahead = 3 } = {}) {
   if (!feed) return null;
@@ -221,6 +227,11 @@ export function poolModel(feed, kind, now = Date.now(), { back = 3, ahead = 3 } 
     accounts = feed.codex.accounts;
     weightOf = (a) => planWeight(a.plan) * 100;
     recorded = feed.codexSeries;
+  } else if (kind === "gemini") {
+    accounts = (feed.gemini ?? []).filter((a) => a.windows.some(isWeekly));
+    if (!accounts.length) return null;
+    weightOf = () => 100;
+    recorded = feed.geminiSeries ?? [];
   } else {
     accounts = feed.claude.map((c) => ({ label: c.label, plan: c.plan, windows: c.windows }));
     if (!accounts.some((a) => a.windows.some(isWeekly))) return null;
@@ -321,10 +332,11 @@ export function formatTokens(v) {
 
 /**
  * Which pool belongs to the model in T3's composer picker, from its label
- * ("Claude Opus 5.5, High", "GPT-6.1 Sol, High"): "claude", "codex" or null.
+ * ("Claude Opus 5.5, High", "GPT-6.1 Sol, High", "Gemini 3 Pro"): "claude", "codex", "gemini" or null.
  */
 export function providerKind(label) {
   const text = String(label ?? "");
+  if (/\bgemini\b/i.test(text)) return "gemini";
   if (/\b(claude|opus|sonnet|haiku|fable)\b/i.test(text)) return "claude";
   if (/\b(gpt|codex|o[1-9])\b|\bgpt-|\b(sol|terra|astra)\b/i.test(text)) return "codex";
   return null;

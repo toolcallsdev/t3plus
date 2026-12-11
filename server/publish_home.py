@@ -172,7 +172,23 @@ def limits(providers, sources):
             windows = [w for w in map(clean_window, (a.get("usageLimits") or {}).get("windows") or []) if w]
             accounts.append({"label": safe_label(a.get("email"), f"Account {i + 1}"), "plan": str(a.get("plan") or "")[:40], "windows": windows})
         codex = {"label": safe_label(s.get("label"), "Codex"), "checkedAt": s.get("checkedAt"), "accounts": accounts}
-    return {"claude": claude, "codex": codex}
+    return {"claude": claude, "codex": codex, "gemini": gemini_pools(providers)}
+
+
+def gemini_pools(providers):
+    """Antigravity's "Gemini Models" windows, one pool entry per Antigravity provider.
+    Its "Claude and GPT models" windows are a separate quota and stay out."""
+    gemini = []
+    for p in providers:
+        driver = p.get("driver") or p.get("provider") or ""
+        if driver != "antigravity" or not p.get("usageLimits"):
+            continue
+        windows = [w for w in map(clean_window, p["usageLimits"].get("windows") or [])
+                   if w and w["label"].lower().startswith("gemini")]
+        if windows:
+            gemini.append({"id": p.get("instanceId"), "label": "Gemini", "plan": "", "windows": windows,
+                           "checkedAt": p["usageLimits"].get("checkedAt")})
+    return gemini
 
 
 def plan_weight(plan):
@@ -343,10 +359,18 @@ def codex_series():
 
 def claude_series(history, claude):
     """The recorded Claude pool (weekly windows; Pro 100%, Max 500%) from this script's own samples."""
-    weights = {c["id"]: claude_weight(c.get("plan")) * 100 for c in claude}
+    return recorded_series(history, "claudeWeekUsed", {c["id"]: claude_weight(c.get("plan")) * 100 for c in claude})
+
+
+def gemini_series(history, gemini):
+    """The recorded Gemini pool (each account's Gemini Models weekly window, 100% each)."""
+    return recorded_series(history, "geminiWeekUsed", {g["id"]: 100 for g in gemini})
+
+
+def recorded_series(history, key, weights):
     points = []
     for h in history:
-        used = h.get("claudeWeekUsed")
+        used = h.get(key)
         if not used:
             continue
         t = int(datetime.fromisoformat(h["t"]).timestamp())
@@ -460,18 +484,19 @@ def fetch_ai_activity():
     return out
 
 
-def update_history(claude, now_iso):
-    """Appends this run's Claude weekly usage to the local archive and returns
-    the archive thinned for claude_series."""
+def update_history(claude, now_iso, gemini=()):
+    """Appends this run's Claude and Gemini weekly usage to the local archive and
+    returns the archive thinned for claude_series and gemini_series."""
     try:
         history = json.loads(HISTORY.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         history = []
     entry = {"t": now_iso}
-    for c in claude:
-        weekly = next((w for w in c["windows"] if (w["durationMins"] or 0) >= 1440), None)
-        if weekly:
-            entry.setdefault("claudeWeekUsed", {})[c["id"]] = weekly["usedPercent"]
+    for key, pools in (("claudeWeekUsed", claude), ("geminiWeekUsed", gemini)):
+        for c in pools:
+            weekly = next((w for w in c["windows"] if (w["durationMins"] or 0) >= 1440), None)
+            if weekly:
+                entry.setdefault(key, {})[c["id"]] = weekly["usedPercent"]
     history = [h for h in history if isinstance(h, dict) and isinstance(h.get("t"), str)] + [entry]
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     HISTORY.write_text(json.dumps(history), encoding="utf-8")
@@ -514,7 +539,7 @@ def main():
         revoke_session(session)
     lim = limits(providers, sources)
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    history = update_history(lim["claude"], now_iso)
+    history = update_history(lim["claude"], now_iso, lim["gemini"])
     published_spend = merge_spend_history(spend(summary))
     data = {
         "version": 1,
@@ -527,6 +552,7 @@ def main():
         "limits": lim,
         "codexSeries": codex_series(),
         "claudeSeries": claude_series(history, lim["claude"]),
+        "geminiSeries": gemini_series(history, lim["gemini"]),
         "aiActivity": ai_activity(published_spend),
     }
     if args.print:

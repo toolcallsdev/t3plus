@@ -40,8 +40,9 @@ const PROVIDER_COLORS = {
   pi: "#4d9f8a",
 };
 const PROVIDER_LABELS = { codex: "Codex", claude: "Claude", grok: "Grok", cursor: "Cursor", opencode: "OpenCode", antigravity: "Antigravity", pi: "Pi" };
-/** Pool line colors: blue for Codex, T3's Claude orange for Claude. */
-const POOL_COLORS = { codex: "#6f9cf5", claude: "#d97757" };
+/** Pool line colors: blue for Codex, T3's Claude orange for Claude, Gemini's brand blue for Gemini. */
+const POOL_COLORS = { codex: "#6f9cf5", claude: "#d97757", gemini: "#4796e3" };
+const POOL_TITLES = { codex: "Codex pool", claude: "Claude pool", gemini: "Gemini pool" };
 
 /** Heatmap length: 20 weeks (the feed carries 140 days). */
 export const HEAT_WEEKS = 20;
@@ -156,7 +157,7 @@ export function createHomeView(doc, { variant = "home" } = {}) {
   });
 
   function poolCard(feed, kind, now) {
-    const title = kind === "codex" ? "Codex pool" : "Claude pool";
+    const title = POOL_TITLES[kind];
     const pool = poolModel(feed, kind, now.getTime());
     if (!pool) return card(`pool t3plus-w-${kind}`, title, "gauge", null, [empty(feed ? "No limits reported." : "Waiting for the home feed…")]);
     const color = POOL_COLORS[kind];
@@ -364,11 +365,15 @@ export function createHomeView(doc, { variant = "home" } = {}) {
       for (const d of dithers) d.disconnect();
       dithers = [];
       if (variant === "pool") {
-        element.replaceChildren(poolCard(model.feed, model.kind === "codex" ? "codex" : "claude", now));
+        element.replaceChildren(poolCard(model.feed, model.kind in POOL_TITLES ? model.kind : "claude", now));
         return true;
       }
       const projects = model.feed ? profileProjectSet(model.feed, model.profile) : new Set();
-      element.replaceChildren(poolCard(model.feed, "codex", now), poolCard(model.feed, "claude", now), activityCard(model.feed, projects, now), usageCard(model.feed, now));
+      // Only pools with data get a card, so an unused provider leaves no empty card;
+      // until the feed arrives (or if none reports), Codex and Claude hold the places.
+      const reporting = model.feed ? Object.keys(POOL_TITLES).filter((k) => poolModel(model.feed, k, now.getTime())) : [];
+      const pools = (reporting.length ? reporting : ["codex", "claude"]).map((k) => poolCard(model.feed, k, now));
+      element.replaceChildren(...pools, activityCard(model.feed, projects, now), usageCard(model.feed, now));
       return true;
     },
     /** Removes the tooltip from <body> (t3+ stopped). */

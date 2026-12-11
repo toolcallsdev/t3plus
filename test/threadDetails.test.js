@@ -9,7 +9,8 @@ test("providerKind reads the composer's model picker label", () => {
   assert.equal(providerKind("Fable 5.1"), "claude");
   assert.equal(providerKind("GPT-6.1 Sol, High"), "codex");
   assert.equal(providerKind("Codex Mini"), "codex");
-  assert.equal(providerKind("Gemini 3 Pro"), null);
+  assert.equal(providerKind("Gemini 3 Pro"), "gemini");
+  assert.equal(providerKind("Kimi K3"), null);
   assert.equal(providerKind(null), null);
 });
 
@@ -41,8 +42,14 @@ test("thread details: the current provider's pool replaces T3's usage rows; othe
   assert.equal(section.getAttribute(T3PLUS.detailsPoolAttr), "codex");
   assert.equal(section.querySelector(".t3plus-w").getAttribute("aria-label"), "Codex pool");
 
-  // A provider without a pool: T3's own rows.
+  // A Gemini model switches to the Gemini pool.
   doc.querySelector("[data-chat-provider-model-picker]").setAttribute("aria-label", "Gemini 3 Pro");
+  app.watcher.flush();
+  assert.equal(section.getAttribute(T3PLUS.detailsPoolAttr), "gemini");
+  assert.equal(section.querySelector(".t3plus-w").getAttribute("aria-label"), "Gemini pool");
+
+  // A provider without a pool: T3's own rows.
+  doc.querySelector("[data-chat-provider-model-picker]").setAttribute("aria-label", "Kimi K3");
   app.watcher.flush();
   assert.ok(!section.hasAttribute(T3PLUS.detailsPoolAttr));
   assert.equal(section.querySelector(".t3plus-details-pool"), null);

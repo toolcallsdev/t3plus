@@ -120,6 +120,36 @@ test("Claude pool adds up each account's weekly window (100% each)", () => {
   assert.equal(poolModel(parseHomeFeedText(JSON.stringify({ ...FEED, limits: { claude: [], codex: null } })), "claude"), null);
 });
 
+test("Gemini pool uses the Gemini Models weekly window and its own recorded series", () => {
+  const now = Date.UTC(2026, 10, 12, 6);
+  const t = Math.floor(now / 1000);
+  const withGemini = {
+    ...FEED,
+    limits: {
+      ...FEED.limits,
+      gemini: [
+        {
+          id: "antigravity",
+          label: "Gemini",
+          plan: "",
+          windows: [
+            { label: "Gemini Models · 5-hour", kind: "session", durationMins: 300, usedPercent: 38, resetsAt: "2026-11-12T09:00:00Z" },
+            { label: "Gemini Models · Weekly", kind: "weekly", durationMins: 10080, usedPercent: 59, resetsAt: "2026-11-13T21:56:18Z" },
+          ],
+        },
+      ],
+    },
+    geminiSeries: [[t - 7200, 45, 100], [t - 3600, 43, 100]],
+  };
+  const pool = poolModel(parseHomeFeedText(JSON.stringify(withGemini)), "gemini", now);
+  assert.equal(pool.kind, "gemini");
+  assert.equal(pool.cap, 100);
+  assert.equal(pool.left, 41);
+  assert.equal(pool.recorded.length, 3, "two recorded samples plus now");
+  assert.equal(pool.nextRefill.amount, 59);
+  assert.equal(poolModel(parseHomeFeedText(JSON.stringify(FEED)), "gemini", now), null, "no Gemini limits: no pool");
+});
+
 test("activity numbers and the token series", () => {
   const f = feed();
   const stats = activityStats(dailyActivity(f, profileProjectSet(f, null)), NOW);
