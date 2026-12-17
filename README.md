@@ -15,6 +15,11 @@ writes anything to T3.
 t3+ is an unofficial, personal project, not made by or affiliated with the T3 Code team.
 T3 changes often, so an update can break part of it until it's fixed here.
 
+> **This is a fork** of [alextyhwang/t3plus](https://github.com/alextyhwang/t3plus).
+> Its `desktop` branch also runs t3+ inside the T3 Code **desktop app**, not only as a
+> Chrome extension, and adds a Gemini pool and a longer Activity heatmap.
+> See [This fork](#this-fork) below. Everything else works as upstream describes.
+
 ## What it adds
 
 - A dithered glow sits behind a see-through composer. Pick Bayer, Grain or Spectrum
@@ -65,7 +70,7 @@ To update, unzip the new release over the old folder, click reload on the t3+ ca
 You need Node 20 or newer.
 
 ```sh
-git clone https://github.com/alextyhwang/t3plus.git
+git clone https://github.com/toolcallsdev/t3plus.git
 cd t3plus
 npm install
 npm run build        # writes dist/; load that folder instead
@@ -101,7 +106,43 @@ Sync and in T3's page storage so a reinstall keeps them.
 Every T3 selector t3+ depends on is in `src/config.js`. When T3 changes its markup, start
 there. Changes are in [CHANGELOG.md](CHANGELOG.md) and plans in [ROADMAP.md](ROADMAP.md).
 
-## License
+## This fork
+
+These changes are on the `desktop` branch, which is the default branch here.
+
+- **Runs in the T3 desktop app.** t3+ reads and pushes T3's route through `src/route.js`,
+  so it works with the desktop app's hash routes (`#/env/thread`) as well as the hosted
+  app's paths. The content script also dispatches a `t3plus:app` event with a `stop()`, so
+  a host page can switch t3+ off without the extension.
+- **Loopback feed server.** In the desktop app the page fetches the feeds itself, so
+  `desktop/feed_server.py` serves exactly the three feed files on `127.0.0.1:4379`,
+  read-only. It answers only to loopback `Host` headers (so DNS rebinding can't reach it)
+  and sends CORS headers for the desktop window and the local Vite dev server. The
+  extension build gets `http://127.0.0.1:4379/*` as its one host permission.
+- **Gemini pool.** The home publisher reads Antigravity's Gemini Models weekly window and
+  draws it like the Claude pool, in Gemini blue. A pool card appears only when that
+  provider has data.
+- **Activity heatmap covers all 26 weeks.** The publisher asks T3 for usage over the
+  heatmap's whole range, not only the last 62 days, so older days show up too.
+
+### Running it with the desktop app
+
+The desktop app has no extension support, so t3+ has to be bundled into a T3 Code
+custom-frontend build that loads it from `public/t3plus/` and stands in for the
+extension's `chrome.*` APIs. **That T3 Code build isn't published yet.** The pieces here
+are the t3+ side:
+
+| File | What it does |
+| --- | --- |
+| `desktop/feed_server.py` | serves the feeds on `127.0.0.1:4379` (`T3PLUS_FEED_DIR`, `T3PLUS_FEED_PORT`) |
+| `desktop/run_publishers.sh` | runs the feed publishers once; schedule it every couple of minutes (launchd, cron) |
+| `desktop/sync-to-t3code.sh` | builds t3+ and copies it into a T3 Code checkout (`T3CODE_DIR`, default `../t3code`) |
+
+`run_publishers.sh` needs [uv](https://docs.astral.sh/uv/) and T3's `t3` CLI. It reads
+`~/.t3` and `~/.local/bin/t3` and uses this Mac's time zone unless `T3_HOME`, `T3_CLI` or
+`T3PLUS_TIME_ZONE` say otherwise. It writes the feeds to `desktop/feeds/`, which
+`feed_server.py` serves by default.
+
 
 [PolyForm Noncommercial 1.0.0](LICENSE). You can use, fork and change t3+ for any
 noncommercial purpose. If you share it or a fork, keep the `Required Notice` line from
