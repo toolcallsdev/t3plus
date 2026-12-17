@@ -46,8 +46,10 @@ ACTIVITY_MAX_AGE = 1800
 CLI = feedconfig.T3_CLI
 BASE = "http://127.0.0.1:3773"
 TIME_ZONE = feedconfig.TIME_ZONE
+# The Activity heatmap shows 26 weeks of AI tokens, and its tokens come from the same
+# usage summary as the spend chart, so the summary is read over the whole heatmap.
 ACTIVITY_DAYS = 26 * 7
-SPEND_DAYS = 62
+SPEND_DAYS = ACTIVITY_DAYS + 1
 # Limit snapshots are retained for the lifetime of the local history.  Older
 # samples are compacted to one per local day below, so this does not grow at
 # the ten-minute polling rate forever.
