@@ -127,10 +127,13 @@ These changes are on the `desktop` branch, which is the default branch here.
 
 ### Running it with the desktop app
 
-The desktop app has no extension support, so t3+ has to be bundled into a T3 Code
+The desktop app has no extension support, so t3+ is bundled into a T3 Code
 custom-frontend build that loads it from `public/t3plus/` and stands in for the
-extension's `chrome.*` APIs. **That T3 Code build isn't published yet.** The pieces here
-are the t3+ side:
+extension's `chrome.*` APIs. That build is the
+[`feat/thread-activity-graph` branch of toolcallsdev/t3code](https://github.com/toolcallsdev/t3code/tree/feat/thread-activity-graph).
+It also adds a GitHub-style activity card to the sidebar (T3 threads, GitHub
+contributions, AI tokens). Its README explains how to build it and load it with
+**View → Use Custom Frontend…**. The pieces here are the t3+ side:
 
 | File | What it does |
 | --- | --- |
