@@ -1,8 +1,9 @@
 #!/bin/bash
 # Builds t3+ and copies it into the T3 Code fork's custom frontend (public/t3plus/).
 set -euo pipefail
-ROOT=/Users/ak/Projects/t3plus
-DEST=/Users/ak/Projects/t3code/apps/web/public/t3plus
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The T3 Code checkout whose custom frontend loads t3+ (default: next to this repo).
+DEST="${T3CODE_DIR:-$ROOT/../t3code}/apps/web/public/t3plus"
 cd "$ROOT"
 npm run build
 mkdir -p "$DEST"
