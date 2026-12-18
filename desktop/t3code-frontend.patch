@@ -1,0 +1,1518 @@
+diff --git a/apps/web/index.html b/apps/web/index.html
+index 2326e0f1f3..ea9042490a 100644
+--- a/apps/web/index.html
++++ b/apps/web/index.html
+@@ -10,6 +10,7 @@
+     <link rel="icon" href="/favicon.ico" sizes="48x48" />
+     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+     <link rel="manifest" href="/manifest.webmanifest" />
++    <script src="/t3plus/loader.js"></script>
+     <script>
+       (() => {
+         const LIGHT_BACKGROUND = "#ffffff";
+diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
+index 6c0a654651..eed1517fed 100644
+--- a/apps/web/src/components/chat/ChatHeader.tsx
++++ b/apps/web/src/components/chat/ChatHeader.tsx
+@@ -290,7 +290,8 @@ export const ChatHeader = memo(function ChatHeader({
+       ref={breadcrumbContainerRef}
+       className={cn(
+         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+-        rightPanelOpen ? "pr-10" : "pr-24",
++        // Room for the fixed titlebar controls, including the t3+ toggle.
++        rightPanelOpen ? "pr-18" : "pr-32",
+       )}
+       onContextMenu={handleHeaderContextMenu}
+     >
+diff --git a/apps/web/src/components/chat/PanelLayoutControls.tsx b/apps/web/src/components/chat/PanelLayoutControls.tsx
+index 75c51d6a42..118918b743 100644
+--- a/apps/web/src/components/chat/PanelLayoutControls.tsx
++++ b/apps/web/src/components/chat/PanelLayoutControls.tsx
+@@ -18,6 +18,7 @@ import { useMobileSidebarSheetMounted } from "../ui/sidebar";
+ import { Toggle } from "../ui/toggle";
+ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+ import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
++import { T3PlusToggle } from "./T3PlusToggle";
+ 
+ /** Matches the right inset of `ThreadPanelHeaderControl`. */
+ const THREAD_PANEL_HEADER_INSET_PX = 12;
+@@ -287,7 +288,10 @@ export function WorkspaceTitlebarControls(props: {
+           />
+         </span>
+       ) : null}
+-      <div className="pointer-events-auto flex h-full items-center">{props.children}</div>
++      <div className="pointer-events-auto flex h-full items-center gap-1">
++        <T3PlusToggle />
++        {props.children}
++      </div>
+     </div>
+   );
+ }
+diff --git a/apps/web/src/components/chat/T3PlusToggle.tsx b/apps/web/src/components/chat/T3PlusToggle.tsx
+new file mode 100644
+index 0000000000..ec914e9c95
+--- /dev/null
++++ b/apps/web/src/components/chat/T3PlusToggle.tsx
+@@ -0,0 +1,46 @@
++import { PaletteIcon } from "lucide-react";
++import { useGT } from "gt-react";
++import { useState } from "react";
++
++import { Toggle } from "../ui/toggle";
++import { SharedTooltipTrigger } from "../ui/shared-tooltip";
++
++// Installed by public/t3plus/loader.js before the app starts.
++interface T3PlusDesktop {
++  readonly isEnabled: () => boolean;
++  readonly setEnabled: (enabled: boolean) => void;
++}
++
++function t3PlusDesktop(): T3PlusDesktop | undefined {
++  return (window as { t3plusDesktop?: T3PlusDesktop }).t3plusDesktop;
++}
++
++/** Turns the t3+ overlay on or off in place. */
++export function T3PlusToggle() {
++  const gt = useGT();
++  const [enabled, setEnabled] = useState(() => t3PlusDesktop()?.isEnabled() ?? false);
++  const host = t3PlusDesktop();
++  if (host === undefined) return null;
++  const toggle = () => {
++    host.setEnabled(!enabled);
++    setEnabled(host.isEnabled());
++  };
++  return (
++    <SharedTooltipTrigger
++      render={<span className="flex shrink-0" />}
++      label={enabled ? gt`t3+ is on. Turn it off` : gt`t3+ is off. Turn it on`}
++      side="bottom"
++    >
++      <Toggle
++        className="shrink-0 [-webkit-app-region:no-drag]"
++        pressed={enabled}
++        onPressedChange={toggle}
++        aria-label={gt`Toggle t3+`}
++        variant="ghost"
++        size="sm"
++      >
++        <PaletteIcon className="size-4" />
++      </Toggle>
++    </SharedTooltipTrigger>
++  );
++}
+diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
+index 28c7d064bf..977e5bf35d 100644
+--- a/apps/web/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
+@@ -41,6 +41,7 @@ import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
++import { SidebarThreadActivity } from "./SidebarThreadActivity";
+ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
+ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+ import { observeResize } from "~/lib/observeResize";
+@@ -343,6 +344,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+         <SidebarProviderUpdatePill />
+         <SidebarUpdateArchitectureWarning />
+       </div>
++      <SidebarThreadActivity />
+       <div className={cn(isElectron && "drag-region")}>
+         <SidebarUtilityMenu />
+       </div>
+diff --git a/apps/web/src/components/sidebar/SidebarThreadActivity.tsx b/apps/web/src/components/sidebar/SidebarThreadActivity.tsx
+new file mode 100644
+index 0000000000..1ddecbd798
+--- /dev/null
++++ b/apps/web/src/components/sidebar/SidebarThreadActivity.tsx
+@@ -0,0 +1,664 @@
++import { part, plural, T, useGT } from "gt-react";
++import {
++  memo,
++  useEffect,
++  useLayoutEffect,
++  useRef,
++  useState,
++  type CSSProperties,
++  type ReactNode,
++} from "react";
++import { createPortal } from "react-dom";
++
++import { cn } from "../../lib/utils";
++import { observeResize } from "~/lib/observeResize";
++import { useThreadActivityDates } from "../../state/threadActivity";
++import { Button } from "../ui/button";
++import { Input } from "../ui/input";
++import { ACTIVITY_DITHER, ACTIVITY_DITHER_SIZE } from "./activityDither";
++import { githubCalendarWeeks } from "./githubContributions.logic";
++import {
++  activityGridStart,
++  buildActivityWeeks,
++  buildValueWeeks,
++  type ActivityDay,
++  type ActivityLevel,
++} from "./threadActivity.logic";
++import {
++  readGitHubToken,
++  useGitHubContributions,
++  writeGitHubToken,
++} from "./useGitHubContributions";
++import { useTokenActivity, type TokenDay } from "./useTokenActivity";
++
++const GAP_PX = 3;
++const DAY_LABEL_PX = 24;
++// Cells stretch to fill the width; this sets roughly how wide each week column is.
++const TARGET_COLUMN_PX = 12;
++const MIN_WEEKS = 8;
++const MAX_WEEKS = 53;
++const SOURCE_KEY = "t3code:sidebar-activity:source";
++const TIP_GAP_PX = 6;
++const TIP_EDGE_PX = 8;
++
++type Source = "t3" | "github" | "activity";
++type Palette = "accent" | "github";
++
++// GitHub's contribution scale (Primer), light and dark.
++const GITHUB_LEVEL_CLASS: Record<ActivityLevel, string> = {
++  0: "bg-[#eff2f5] dark:bg-[#151b23]",
++  1: "bg-[#aceebb] dark:bg-[#033a16]",
++  2: "bg-[#4ac26b] dark:bg-[#196c2e]",
++  3: "bg-[#2da44e] dark:bg-[#2ea043]",
++  4: "bg-[#116329] dark:bg-[#56d364]",
++};
++// The theme accent at t3+'s heatmap strengths.
++const ACCENT_LEVEL_COLOR: Record<ActivityLevel, string> = {
++  0: "color-mix(in srgb, var(--foreground) 7%, transparent)",
++  1: "color-mix(in oklab, var(--primary) 30%, transparent)",
++  2: "color-mix(in oklab, var(--primary) 52%, transparent)",
++  3: "color-mix(in oklab, var(--primary) 76%, transparent)",
++  4: "var(--primary)",
++};
++const LEVELS: ReadonlyArray<ActivityLevel> = [0, 1, 2, 3, 4];
++
++// Provider names and colors as t3+'s home widgets show them.
++const PROVIDERS: Record<string, { readonly label: string; readonly color: string }> = {
++  claude: { label: "Claude", color: "#d97757" },
++  codex: { label: "Codex", color: "var(--foreground)" },
++  antigravity: { label: "Antigravity", color: "#8c7bd1" },
++  grok: { label: "Grok", color: "var(--muted-foreground)" },
++  cursor: { label: "Cursor", color: "#8b8b8b" },
++  opencode: { label: "OpenCode", color: "#5b9bbd" },
++  pi: { label: "Pi", color: "#4d9f8a" },
++};
++
++interface TipContent {
++  readonly label: string;
++  readonly rows: ReadonlyArray<{
++    readonly name: string;
++    readonly value: string;
++    readonly color: string;
++  }>;
++  readonly total: { readonly name: string; readonly value: string };
++}
++
++function msUntilTomorrow(now: number): number {
++  const next = new Date(now);
++  next.setHours(24, 0, 0, 0);
++  return next.getTime() - now;
++}
++
++function useToday(): number {
++  const [now, setNow] = useState(() => Date.now());
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the wall clock is external; roll the grid over at local midnight.
++  useEffect(() => {
++    const timer = window.setTimeout(() => setNow(Date.now()), msUntilTomorrow(now) + 1_000);
++    return () => window.clearTimeout(timer);
++  }, [now]);
++  return now;
++}
++
++function readSource(): Source {
++  try {
++    const saved = window.localStorage.getItem(SOURCE_KEY);
++    return saved === "github" || saved === "activity" ? saved : "t3";
++  } catch {
++    return "t3";
++  }
++}
++
++function formatDay(ms: number): string {
++  return new Date(ms).toLocaleDateString(undefined, {
++    weekday: "short",
++    month: "short",
++    day: "numeric",
++  });
++}
++
++function formatTokens(value: number): string {
++  if (value >= 1e9) return `${(value / 1e9).toFixed(value >= 1e10 ? 0 : 1)}B`;
++  if (value >= 1e6) return `${(value / 1e6).toFixed(value >= 1e7 ? 0 : 1)}M`;
++  if (value >= 1e3) return `${Math.round(value / 1e3)}K`;
++  return String(Math.round(value));
++}
++
++function cellStyle(level: ActivityLevel, palette: Palette): CSSProperties {
++  return {
++    ...(palette === "accent" ? { backgroundColor: ACCENT_LEVEL_COLOR[level] } : {}),
++    backgroundImage: ACTIVITY_DITHER,
++    backgroundSize: ACTIVITY_DITHER_SIZE,
++    imageRendering: "pixelated",
++  };
++}
++
++function cellClass(level: ActivityLevel, palette: Palette) {
++  return cn("aspect-square rounded-xs", palette === "github" && GITHUB_LEVEL_CLASS[level]);
++}
++
++/** Month names over the week where each month starts, skipped when too close to the last label. */
++function monthLabels(weeks: ReadonlyArray<ReadonlyArray<ActivityDay>>) {
++  const labels: Array<{ column: number; text: string }> = [];
++  let previousMonth = -1;
++  weeks.forEach((week, column) => {
++    const month = new Date(week[0]!.dayStartMs).getMonth();
++    if (month === previousMonth) return;
++    previousMonth = month;
++    if (column === 0 && weeks.length > 1) {
++      const nextMonth = new Date(weeks[1]![0]!.dayStartMs).getMonth();
++      if (nextMonth !== month) return;
++    }
++    const last = labels.at(-1);
++    if (last !== undefined && column - last.column < 3) return;
++    labels.push({
++      column,
++      text: new Date(week[0]!.dayStartMs).toLocaleDateString(undefined, { month: "short" }),
++    });
++  });
++  return labels;
++}
++
++/** T3's chart tooltip (UsageProviderChart.tsx): glass, label, a row per series, a bordered total. */
++function ActivityTip({
++  tip,
++  open,
++}: {
++  tip: { content: TipContent; anchor: DOMRect } | null;
++  open: boolean;
++}) {
++  const ref = useRef<HTMLDivElement>(null);
++  const wasOpen = useRef(false);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the tooltip from its measured size; writes DOM styles only.
++  useLayoutEffect(() => {
++    const el = ref.current;
++    if (!el || !tip) return;
++    const { anchor } = tip;
++    const x = Math.max(
++      TIP_EDGE_PX,
++      Math.min(
++        window.innerWidth - el.offsetWidth - TIP_EDGE_PX,
++        anchor.left + anchor.width / 2 - el.offsetWidth / 2,
++      ),
++    );
++    let y = anchor.top - el.offsetHeight - TIP_GAP_PX;
++    if (y < TIP_EDGE_PX) y = anchor.bottom + TIP_GAP_PX;
++    // The first appearance shows in place; later moves glide like T3's tooltip positioner.
++    el.style.transition = wasOpen.current
++      ? "opacity 150ms ease, scale 150ms ease, translate 140ms cubic-bezier(0.22, 1, 0.36, 1)"
++      : "opacity 150ms ease, scale 150ms ease";
++    el.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
++    wasOpen.current = open;
++  }, [tip, open]);
++  if (!tip) return null;
++  return createPortal(
++    <div
++      ref={ref}
++      aria-hidden="true"
++      className="surface-glass pointer-events-none fixed top-0 left-0 z-50 min-w-36 rounded-xl border border-border/50 px-2.5 py-2 text-xs shadow-lg"
++      style={{
++        opacity: open ? 1 : 0,
++        scale: open ? "1" : "0.98",
++        transformOrigin: "bottom center",
++      }}
++    >
++      <div className="mb-1 whitespace-nowrap text-muted-foreground">{tip.content.label}</div>
++      {tip.content.rows.map((row) => (
++        <div key={row.name} className="flex items-center justify-between gap-3">
++          <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
++            <span className="size-2 shrink-0 rounded-xs" style={{ background: row.color }} />
++            {row.name}
++          </span>
++          <span className="whitespace-nowrap text-foreground tabular-nums">{row.value}</span>
++        </div>
++      ))}
++      <div
++        className={cn(
++          "flex items-center justify-between gap-3",
++          tip.content.rows.length > 0 && "mt-1 border-t border-border pt-1",
++        )}
++      >
++        <span className="text-muted-foreground">{tip.content.total.name}</span>
++        <span className="whitespace-nowrap text-foreground tabular-nums">
++          {tip.content.total.value}
++        </span>
++      </div>
++    </div>,
++    document.body,
++  );
++}
++
++function ContributionGrid({
++  weeks,
++  describe,
++  label,
++  palette,
++}: {
++  weeks: ReadonlyArray<ReadonlyArray<ActivityDay>>;
++  describe: (day: ActivityDay) => TipContent;
++  label: string;
++  palette: Palette;
++}) {
++  const gt = useGT();
++  const [hovered, setHovered] = useState<number | null>(null);
++  const [tip, setTip] = useState<{ content: TipContent; anchor: DOMRect } | null>(null);
++  const days = weeks.flat();
++  const todayIndex = days.findLastIndex((day) => !day.future);
++  const columns = { gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` };
++  const dayLabels: Record<number, ReactNode> = {
++    1: gt({ context: "abbreviated weekday" })`Mon`,
++    3: gt({ context: "abbreviated weekday" })`Wed`,
++    5: gt({ context: "abbreviated weekday" })`Fri`,
++  };
++  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
++    const cell = (event.target as HTMLElement).closest<HTMLElement>("[data-cell]");
++    const index = cell ? Number(cell.dataset.cell) : null;
++    const day = index === null ? undefined : days[index];
++    if (!cell || index === null || !day || day.future) {
++      setHovered(null);
++      return;
++    }
++    if (index === hovered) return;
++    setHovered(index);
++    setTip({ content: describe(day), anchor: cell.getBoundingClientRect() });
++  };
++  return (
++    <div className="flex gap-1">
++      <div
++        aria-hidden="true"
++        className="grid shrink-0 grid-rows-7 pt-4 text-3xs text-muted-foreground"
++        style={{ gap: GAP_PX, width: DAY_LABEL_PX }}
++      >
++        {Array.from({ length: 7 }, (_, row) => (
++          <span key={row} className="flex items-center leading-none">
++            {dayLabels[row]}
++          </span>
++        ))}
++      </div>
++      <div className="min-w-0 flex-1">
++        <div
++          aria-hidden="true"
++          className="grid h-4 text-3xs text-muted-foreground"
++          style={{ ...columns, gap: GAP_PX }}
++        >
++          {monthLabels(weeks).map(({ column, text }) => (
++            <span
++              key={column}
++              className="whitespace-nowrap leading-3"
++              style={{ gridColumn: `${column + 1} / span 3` }}
++            >
++              {text}
++            </span>
++          ))}
++        </div>
++        <div
++          role="img"
++          aria-label={label}
++          className="grid grid-flow-col grid-rows-7"
++          style={{ ...columns, gap: GAP_PX }}
++          onPointerMove={onPointerMove}
++          onPointerLeave={() => setHovered(null)}
++        >
++          {days.map((day, index) =>
++            day.future ? (
++              <div key={day.dayStartMs} className="aspect-square" />
++            ) : (
++              <div
++                key={day.dayStartMs}
++                data-cell={index}
++                className={cellClass(day.level, palette)}
++                style={{
++                  ...cellStyle(day.level, palette),
++                  boxShadow:
++                    index === hovered
++                      ? "0 0 0 1px var(--foreground)"
++                      : index === todayIndex
++                        ? "0 0 0 1px color-mix(in srgb, var(--foreground) 55%, transparent)"
++                        : undefined,
++                }}
++              />
++            ),
++          )}
++        </div>
++      </div>
++      <ActivityTip tip={tip} open={hovered !== null} />
++    </div>
++  );
++}
++
++function Legend({ palette }: { palette: Palette }) {
++  return (
++    <div className="flex items-center gap-0.75 text-3xs text-muted-foreground">
++      <span className="mr-1">
++        <T>Less</T>
++      </span>
++      {LEVELS.map((level) => (
++        <span
++          key={level}
++          className={cn("size-2.5", cellClass(level, palette))}
++          style={cellStyle(level, palette)}
++        />
++      ))}
++      <span className="ml-1">
++        <T>More</T>
++      </span>
++    </div>
++  );
++}
++
++function SourceSwitch({ source, onChange }: { source: Source; onChange: (next: Source) => void }) {
++  const gt = useGT();
++  const options: ReadonlyArray<readonly [Source, string]> = [
++    ["t3", "T3"],
++    ["github", "GitHub"],
++    ["activity", gt`Activity`],
++  ];
++  return (
++    <div className="flex items-center text-3xs" role="group" aria-label={gt`Activity source`}>
++      {options.map(([value, text], index) => (
++        <span key={value} className="flex items-center">
++          {index > 0 ? <span className="text-muted-foreground/50">/</span> : null}
++          <button
++            type="button"
++            aria-pressed={source === value}
++            onClick={() => onChange(value)}
++            className={cn(
++              "rounded-xs px-1 hover:text-foreground",
++              source === value ? "font-medium text-foreground" : "text-muted-foreground",
++            )}
++          >
++            {text}
++          </button>
++        </span>
++      ))}
++    </div>
++  );
++}
++
++function Card({
++  title,
++  source,
++  onSourceChange,
++  palette,
++  children,
++}: CardSourceProps & { title: ReactNode; palette: Palette; children: ReactNode }) {
++  return (
++    <div className="flex flex-col gap-2">
++      <div className="truncate text-xs text-foreground">{title}</div>
++      <div className="flex flex-col gap-2 rounded-md border border-border p-2">
++        {children}
++        <div className="flex items-center justify-between gap-2">
++          <SourceSwitch source={source} onChange={onSourceChange} />
++          <Legend palette={palette} />
++        </div>
++      </div>
++    </div>
++  );
++}
++
++function CardMessage({ children }: { children: ReactNode }) {
++  return (
++    <div className="flex min-h-24 flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
++      {children}
++    </div>
++  );
++}
++
++function T3Activity({ weeks, now, ...card }: CardSourceProps & { weeks: number; now: number }) {
++  const gt = useGT();
++  // One fetch range for every width, so resizing the sidebar never starts another history read.
++  const { createdAtMs } = useThreadActivityDates(activityGridStart(now, MAX_WEEKS));
++  const grid = buildActivityWeeks({ createdAtMs, now, weeks });
++  const threads = (count: number) =>
++    gt`${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })}`;
++  return (
++    <Card
++      {...card}
++      palette="accent"
++      title={gt`${plural(
++        { count: grid.total },
++        {
++          one: part`${{ count: grid.total }} thread in the last ${{ weeks }} weeks`,
++          other: part`${{ count: grid.total }} threads in the last ${{ weeks }} weeks`,
++        },
++      )}`}
++    >
++      <ContributionGrid
++        weeks={grid.weeks}
++        palette="accent"
++        label={gt`Threads started per day`}
++        describe={(day) => ({
++          label: formatDay(day.dayStartMs),
++          rows: [],
++          total: { name: gt`Threads`, value: day.count ? threads(day.count) : gt`No threads` },
++        })}
++      />
++    </Card>
++  );
++}
++
++function TokenActivity({ weeks, now, ...card }: CardSourceProps & { weeks: number; now: number }) {
++  const gt = useGT();
++  const state = useTokenActivity();
++  if (state.status !== "ready") {
++    return (
++      <Card {...card} palette="accent" title={gt`Activity`}>
++        <CardMessage>
++          {state.status === "loading" ? (
++            <T>Loading activity…</T>
++          ) : (
++            <T>The t3+ feed is not reachable. Its feed server runs on this Mac on port 4379.</T>
++          )}
++        </CardMessage>
++      </Card>
++    );
++  }
++  const valueByDay = new Map([...state.byDay].map(([day, value]) => [day, value.total] as const));
++  const grid = buildValueWeeks({ valueByDay, now, weeks });
++  const tokens = formatTokens(grid.total);
++  const describe = (day: ActivityDay): TipContent => {
++    const entry: TokenDay | undefined = state.byDay.get(day.dayStartMs);
++    const rows = Object.entries(entry?.providers ?? {})
++      .toSorted((a, b) => b[1] - a[1])
++      .map(([provider, value]) => ({
++        name: PROVIDERS[provider]?.label ?? provider,
++        value: formatTokens(value),
++        color: PROVIDERS[provider]?.color ?? "var(--muted-foreground)",
++      }));
++    return {
++      label: formatDay(day.dayStartMs),
++      rows,
++      total: { name: gt`Total`, value: day.count ? formatTokens(day.count) : gt`No activity` },
++    };
++  };
++  return (
++    <Card
++      {...card}
++      palette="accent"
++      title={gt`${{ tokens }} tokens in the last ${{ weeks }} weeks`}
++    >
++      <ContributionGrid
++        weeks={grid.weeks}
++        palette="accent"
++        label={gt`AI tokens per day`}
++        describe={describe}
++      />
++    </Card>
++  );
++}
++
++function GitHubConnect({ onSave }: { onSave: (token: string) => void }) {
++  const gt = useGT();
++  const [draft, setDraft] = useState("");
++  return (
++    <form
++      className="flex flex-col gap-2 text-xs"
++      onSubmit={(event) => {
++        event.preventDefault();
++        if (draft.trim() !== "") onSave(draft.trim());
++      }}
++    >
++      <p className="text-muted-foreground">
++        <T>
++          Paste a GitHub token to show your contribution graph. A fine-grained token with no
++          repository access is enough.
++        </T>{" "}
++        <a
++          href="https://github.com/settings/personal-access-tokens/new"
++          target="_blank"
++          rel="noreferrer"
++          className="text-foreground underline underline-offset-2"
++        >
++          <T>Create one</T>
++        </a>
++      </p>
++      <div className="flex gap-1.5">
++        <Input
++          size="compact"
++          type="password"
++          autoComplete="off"
++          spellCheck={false}
++          aria-label={gt`GitHub token`}
++          placeholder="github_pat_…"
++          value={draft}
++          onChange={(event) => setDraft(event.currentTarget.value)}
++        />
++        <Button type="submit" size="compact" disabled={draft.trim() === ""}>
++          <T>Save</T>
++        </Button>
++      </div>
++    </form>
++  );
++}
++
++function GitHubActivity({
++  token,
++  weeks,
++  onDisconnect,
++  ...card
++}: CardSourceProps & { token: string; weeks: number; onDisconnect: () => void }) {
++  const gt = useGT();
++  const state = useGitHubContributions(token);
++  if (state.status !== "ready") {
++    return (
++      <Card {...card} palette="github" title={gt`GitHub contributions`}>
++        <CardMessage>
++          {state.status === "loading" ? (
++            <T>Loading contributions…</T>
++          ) : state.rejected ? (
++            <T>GitHub rejected this token.</T>
++          ) : (
++            <T>Could not reach GitHub.</T>
++          )}
++          {state.status === "error" ? (
++            <Button size="compact" variant="ghost" onClick={onDisconnect}>
++              <T>Use another token</T>
++            </Button>
++          ) : null}
++        </CardMessage>
++      </Card>
++    );
++  }
++  const grid = githubCalendarWeeks(state.calendar, weeks);
++  const contributions = (count: number) =>
++    gt`${plural(
++      { count },
++      { one: part`${{ count }} contribution`, other: part`${{ count }} contributions` },
++    )}`;
++  const total = state.calendar.totalContributions.toLocaleString();
++  return (
++    <Card
++      {...card}
++      palette="github"
++      title={
++        <span className="flex items-baseline justify-between gap-2">
++          <a
++            href={`https://github.com/${state.login}`}
++            target="_blank"
++            rel="noreferrer"
++            className="truncate hover:underline"
++          >
++            {gt`${{ total }} contributions in the last year`}
++          </a>
++          <button
++            type="button"
++            onClick={onDisconnect}
++            className="shrink-0 text-3xs text-muted-foreground hover:text-foreground"
++          >
++            <T>Disconnect</T>
++          </button>
++        </span>
++      }
++    >
++      <ContributionGrid
++        weeks={grid.weeks}
++        palette="github"
++        label={gt`GitHub contributions per day`}
++        describe={(day) => ({
++          label: formatDay(day.dayStartMs),
++          rows: [],
++          total: {
++            name: gt`Contributions`,
++            value: day.count ? contributions(day.count) : gt`No contributions`,
++          },
++        })}
++      />
++    </Card>
++  );
++}
++
++type CardSourceProps = { source: Source; onSourceChange: (next: Source) => void };
++
++export const SidebarThreadActivity = memo(function SidebarThreadActivity() {
++  const gt = useGT();
++  const now = useToday();
++  const [width, setWidth] = useState(0);
++  const [source, setSource] = useState<Source>(readSource);
++  const [token, setToken] = useState<string | null>(readGitHubToken);
++  const observeWidth = (element: HTMLDivElement) =>
++    observeResize(element, ([entry]) => {
++      if (entry) setWidth(entry.contentBoxSize[0]?.inlineSize ?? element.clientWidth);
++    });
++  // Card padding and border (2 × 9px) and the weekday column sit beside the grid.
++  const gridWidth = width - 18 - DAY_LABEL_PX - 4;
++  const weeks = Math.min(
++    MAX_WEEKS,
++    Math.max(MIN_WEEKS, Math.floor((gridWidth + GAP_PX) / TARGET_COLUMN_PX)),
++  );
++  const changeSource = (next: Source) => {
++    setSource(next);
++    try {
++      window.localStorage.setItem(SOURCE_KEY, next);
++    } catch {
++      // Storage can be blocked; the choice then lasts until the window reloads.
++    }
++  };
++  const saveToken = (next: string | null) => {
++    writeGitHubToken(next);
++    setToken(next);
++  };
++  const card = { source, onSourceChange: changeSource };
++
++  return (
++    <div className="px-2">
++      {/* Height-free probe: the grid's own height changes would re-notify a wrapper observer. */}
++      <div ref={observeWidth} aria-hidden="true" className="h-0" />
++      {width === 0 ? null : source === "t3" ? (
++        <T3Activity {...card} weeks={weeks} now={now} />
++      ) : source === "activity" ? (
++        <TokenActivity {...card} weeks={weeks} now={now} />
++      ) : token === null ? (
++        <Card {...card} palette="github" title={gt`GitHub contributions`}>
++          <GitHubConnect onSave={saveToken} />
++        </Card>
++      ) : (
++        <GitHubActivity
++          key={token}
++          {...card}
++          token={token}
++          weeks={weeks}
++          onDisconnect={() => saveToken(null)}
++        />
++      )}
++    </div>
++  );
++});
+diff --git a/apps/web/src/components/sidebar/activityDither.ts b/apps/web/src/components/sidebar/activityDither.ts
+new file mode 100644
+index 0000000000..3f0f53f2f5
+--- /dev/null
++++ b/apps/web/src/components/sidebar/activityDither.ts
+@@ -0,0 +1,37 @@
++// An 8x8 Bayer ordered-dither tile: white pixels at 2.5-18.5% opacity, drawn crisp over each
++// heatmap cell for a fine pixel grain (the texture t3+'s heatmap uses). One static SVG; no canvas.
++
++function bayerMatrix(size: number): number[][] {
++  let matrix = [[0]];
++  while (matrix.length < size) {
++    const n = matrix.length;
++    const next = Array.from({ length: n * 2 }, () => Array.from({ length: n * 2 }, () => 0));
++    for (let y = 0; y < n; y += 1) {
++      for (let x = 0; x < n; x += 1) {
++        const v = 4 * matrix[y]![x]!;
++        next[y]![x] = v;
++        next[y]![x + n] = v + 2;
++        next[y + n]![x] = v + 3;
++        next[y + n]![x + n] = v + 1;
++      }
++    }
++    matrix = next;
++  }
++  return matrix;
++}
++
++const rects = bayerMatrix(8)
++  .flatMap((row, y) =>
++    row.map(
++      (threshold, x) =>
++        `<rect x="${x}" y="${y}" width="1" height="1" fill="#fff" opacity="${(0.025 + (threshold / 63) * 0.16).toFixed(3)}"/>`,
++    ),
++  )
++  .join("");
++
++export const ACTIVITY_DITHER = `url("data:image/svg+xml,${encodeURIComponent(
++  `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8" shape-rendering="crispEdges">${rects}</svg>`,
++)}")`;
++
++/** Two CSS px per dither pixel, as t3+'s default "medium" cell. */
++export const ACTIVITY_DITHER_SIZE = "16px 16px";
+diff --git a/apps/web/src/components/sidebar/githubContributions.logic.test.ts b/apps/web/src/components/sidebar/githubContributions.logic.test.ts
+new file mode 100644
+index 0000000000..7fcdb13d1a
+--- /dev/null
++++ b/apps/web/src/components/sidebar/githubContributions.logic.test.ts
+@@ -0,0 +1,64 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { githubCalendarWeeks, type GitHubContributionDay } from "./githubContributions.logic";
++
++const day = (
++  date: string,
++  weekday: number,
++  contributionCount: number,
++  contributionLevel: GitHubContributionDay["contributionLevel"] = "NONE",
++): GitHubContributionDay => ({ date, weekday, contributionCount, contributionLevel });
++
++describe("githubCalendarWeeks", () => {
++  const calendar = {
++    totalContributions: 61,
++    weeks: [
++      {
++        contributionDays: [
++          day("2026-11-24", 2, 5, "FIRST_QUARTILE"),
++          day("2026-11-25", 3, 0),
++          day("2026-11-26", 4, 0),
++          day("2026-11-27", 5, 0),
++          day("2026-11-28", 6, 0),
++        ],
++      },
++      {
++        contributionDays: [
++          day("2026-11-29", 0, 1, "FIRST_QUARTILE"),
++          day("2026-11-30", 1, 0),
++          day("2026-12-01", 2, 0),
++          day("2026-12-02", 3, 0),
++          day("2026-12-03", 4, 0),
++          day("2026-12-04", 5, 0),
++          day("2026-12-05", 6, 0),
++        ],
++      },
++      {
++        contributionDays: [
++          day("2026-12-06", 0, 3, "SECOND_QUARTILE"),
++          day("2026-12-07", 1, 2, "FIRST_QUARTILE"),
++          day("2026-12-08", 2, 50, "FOURTH_QUARTILE"),
++        ],
++      },
++    ],
++  };
++
++  it("keeps the newest weeks, uses GitHub's levels and pads partial weeks", () => {
++    const result = githubCalendarWeeks(calendar, 2);
++    expect(result.weeks).toHaveLength(2);
++    expect(result.total).toBe(56);
++    const thisWeek = result.weeks[1]!;
++    expect(thisWeek).toHaveLength(7);
++    expect(thisWeek.map((d) => d.level)).toEqual([2, 1, 4, 0, 0, 0, 0]);
++    expect(thisWeek.map((d) => d.future)).toEqual([false, false, false, true, true, true, true]);
++    expect(thisWeek[2]!.dayStartMs).toBe(new Date(2026, 11, 8).getTime());
++    expect(thisWeek[3]!.dayStartMs).toBe(new Date(2026, 11, 9).getTime());
++  });
++
++  it("pads the start of GitHub's first, partial week", () => {
++    const first = githubCalendarWeeks(calendar, 3).weeks[0]!;
++    expect(first.map((d) => d.future)).toEqual([true, true, false, false, false, false, false]);
++    expect(first[0]!.dayStartMs).toBe(new Date(2026, 10, 22).getTime());
++    expect(first[2]!.count).toBe(5);
++  });
++});
+diff --git a/apps/web/src/components/sidebar/githubContributions.logic.ts b/apps/web/src/components/sidebar/githubContributions.logic.ts
+new file mode 100644
+index 0000000000..dbb5d8c35c
+--- /dev/null
++++ b/apps/web/src/components/sidebar/githubContributions.logic.ts
+@@ -0,0 +1,80 @@
++import type { ActivityDay, ActivityLevel } from "./threadActivity.logic";
++
++export type GitHubContributionLevel =
++  | "NONE"
++  | "FIRST_QUARTILE"
++  | "SECOND_QUARTILE"
++  | "THIRD_QUARTILE"
++  | "FOURTH_QUARTILE";
++
++export interface GitHubContributionDay {
++  readonly date: string;
++  readonly contributionCount: number;
++  readonly contributionLevel: GitHubContributionLevel;
++  readonly weekday: number;
++}
++
++export interface GitHubContributionCalendar {
++  readonly totalContributions: number;
++  readonly weeks: ReadonlyArray<{
++    readonly contributionDays: ReadonlyArray<GitHubContributionDay>;
++  }>;
++}
++
++const LEVEL: Record<GitHubContributionLevel, ActivityLevel> = {
++  NONE: 0,
++  FIRST_QUARTILE: 1,
++  SECOND_QUARTILE: 2,
++  THIRD_QUARTILE: 3,
++  FOURTH_QUARTILE: 4,
++};
++
++function localDate(isoDate: string): number {
++  const [year = 0, month = 1, day = 1] = isoDate.split("-").map(Number);
++  return new Date(year, month - 1, day).getTime();
++}
++
++/**
++ * The last `weeks` week columns of GitHub's calendar, Sunday first, using GitHub's own levels.
++ * GitHub's first and last weeks are partial; missing weekdays become empty future cells.
++ */
++export function githubCalendarWeeks(
++  calendar: GitHubContributionCalendar,
++  weeks: number,
++): { readonly weeks: ReadonlyArray<ReadonlyArray<ActivityDay>>; readonly total: number } {
++  const shown = calendar.weeks.slice(-Math.max(1, Math.floor(weeks)));
++  let total = 0;
++  const columns = shown.map((week) => {
++    const byWeekday = new Map(week.contributionDays.map((day) => [day.weekday, day] as const));
++    const anchor = week.contributionDays[0];
++    const anchorMs = anchor === undefined ? 0 : localDate(anchor.date);
++    return Array.from({ length: 7 }, (_, weekday): ActivityDay => {
++      const day = byWeekday.get(weekday);
++      if (day === undefined) {
++        const date = new Date(anchorMs);
++        date.setDate(date.getDate() + weekday - (anchor?.weekday ?? 0));
++        return { dayStartMs: date.getTime(), count: 0, level: 0, future: true };
++      }
++      total += day.contributionCount;
++      return {
++        dayStartMs: localDate(day.date),
++        count: day.contributionCount,
++        level: LEVEL[day.contributionLevel],
++        future: false,
++      };
++    });
++  });
++  return { weeks: columns, total };
++}
++
++export const GITHUB_CALENDAR_QUERY = `query {
++  viewer {
++    login
++    contributionsCollection {
++      contributionCalendar {
++        totalContributions
++        weeks { contributionDays { date contributionCount contributionLevel weekday } }
++      }
++    }
++  }
++}`;
+diff --git a/apps/web/src/components/sidebar/threadActivity.logic.test.ts b/apps/web/src/components/sidebar/threadActivity.logic.test.ts
+new file mode 100644
+index 0000000000..6badd8510c
+--- /dev/null
++++ b/apps/web/src/components/sidebar/threadActivity.logic.test.ts
+@@ -0,0 +1,79 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { buildActivityWeeks, buildValueWeeks, dayStartOf } from "./threadActivity.logic";
++
++const at = (year: number, month: number, day: number, hour = 12) =>
++  new Date(year, month - 1, day, hour).getTime();
++
++describe("buildActivityWeeks", () => {
++  // Wednesday 2026-12-09, local time.
++  const now = at(2026, 12, 9, 15);
++
++  it("lays out Sunday-first local weeks ending with the current week", () => {
++    const result = buildActivityWeeks({ createdAtMs: [], now, weeks: 3 });
++    expect(result.weeks).toHaveLength(3);
++    expect(result.weeks.every((week) => week.length === 7)).toBe(true);
++    expect(new Date(result.firstDayMs).getDay()).toBe(0);
++    expect(result.firstDayMs).toBe(at(2026, 11, 22, 0));
++    const lastWeek = result.weeks[2]!;
++    expect(lastWeek[3]!.dayStartMs).toBe(at(2026, 12, 9, 0));
++    expect(lastWeek[3]!.future).toBe(false);
++    expect(lastWeek[4]!.future).toBe(true);
++  });
++
++  it("counts threads per local day and drops dates outside the grid", () => {
++    const result = buildActivityWeeks({
++      createdAtMs: [
++        at(2026, 12, 9, 1),
++        at(2026, 12, 9, 23),
++        at(2026, 12, 7, 8),
++        at(2026, 11, 21, 12),
++        at(2026, 12, 10, 9),
++      ],
++      now,
++      weeks: 3,
++    });
++    expect(result.total).toBe(3);
++    const lastWeek = result.weeks[2]!;
++    expect(lastWeek[3]!.count).toBe(2);
++    expect(lastWeek[1]!.count).toBe(1);
++  });
++
++  it("keeps every day on its own local midnight across a year of DST changes", () => {
++    const createdAtMs = [now];
++    const result = buildActivityWeeks({ createdAtMs, now, weeks: 53 });
++    const days = result.weeks.flat();
++    for (const day of days) {
++      const midnight = new Date(day.dayStartMs);
++      midnight.setHours(0, 0, 0, 0);
++      expect(day.dayStartMs).toBe(midnight.getTime());
++    }
++    expect(days.filter((day) => !day.future)).toHaveLength(52 * 7 + 4);
++    expect(result.total).toBe(1);
++  });
++
++  it("lays out token totals per day and drops days outside the grid", () => {
++    const valueByDay = new Map([
++      [dayStartOf("2026-12-09"), 853_863_968],
++      [dayStartOf("2026-12-08"), 213_000_000],
++      [dayStartOf("2026-11-01"), 999_000_000_000],
++    ]);
++    const result = buildValueWeeks({ valueByDay, now, weeks: 1 });
++    const week = result.weeks[0]!;
++    expect(result.total).toBe(853_863_968 + 213_000_000);
++    expect(week[3]!.count).toBe(853_863_968);
++    expect(week[3]!.level).toBe(4);
++    expect(week[2]!.level).toBe(1);
++    expect(week[4]!.future).toBe(true);
++  });
++
++  it("scales levels against the busiest day", () => {
++    const createdAtMs = [
++      ...Array.from({ length: 8 }, () => at(2026, 12, 8)),
++      at(2026, 12, 7),
++      ...Array.from({ length: 4 }, () => at(2026, 12, 6)),
++    ];
++    const lastWeek = buildActivityWeeks({ createdAtMs, now, weeks: 1 }).weeks[0]!;
++    expect(lastWeek.map((day) => day.level)).toEqual([2, 1, 4, 0, 0, 0, 0]);
++  });
++});
+diff --git a/apps/web/src/components/sidebar/threadActivity.logic.ts b/apps/web/src/components/sidebar/threadActivity.logic.ts
+new file mode 100644
+index 0000000000..d28dc27873
+--- /dev/null
++++ b/apps/web/src/components/sidebar/threadActivity.logic.ts
+@@ -0,0 +1,90 @@
++export type ActivityLevel = 0 | 1 | 2 | 3 | 4;
++
++export interface ActivityDay {
++  readonly dayStartMs: number;
++  readonly count: number;
++  readonly level: ActivityLevel;
++  readonly future: boolean;
++}
++
++export interface ActivityWeeks {
++  readonly weeks: ReadonlyArray<ReadonlyArray<ActivityDay>>;
++  readonly firstDayMs: number;
++  readonly total: number;
++}
++
++function localDayStart(ms: number): number {
++  const date = new Date(ms);
++  date.setHours(0, 0, 0, 0);
++  return date.getTime();
++}
++
++// From the calendar date, not the previous timestamp: where DST starts at midnight a day begins at
++// 01:00, and chaining from it would shift every later day off its `localDayStart` key.
++function addDays(dayStartMs: number, days: number): number {
++  const date = new Date(dayStartMs);
++  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days).getTime();
++}
++
++/** The first day the grid shows: the Sunday that starts the oldest of `weeks` weeks ending this week. */
++export function activityGridStart(now: number, weeks: number): number {
++  const today = localDayStart(now);
++  return addDays(today, -new Date(today).getDay() - 7 * (weeks - 1));
++}
++
++/** Local-time week columns, Sunday first, ending with the week that holds `now`. */
++export function buildActivityWeeks(input: {
++  readonly createdAtMs: ReadonlyArray<number>;
++  readonly now: number;
++  readonly weeks: number;
++}): ActivityWeeks {
++  const counts = new Map<number, number>();
++  for (const ms of input.createdAtMs) {
++    const day = localDayStart(ms);
++    counts.set(day, (counts.get(day) ?? 0) + 1);
++  }
++  return buildValueWeeks({ valueByDay: counts, now: input.now, weeks: input.weeks });
++}
++
++/** The local day a `YYYY-MM-DD` date names. */
++export function dayStartOf(isoDate: string): number {
++  const [year = 0, month = 1, day = 1] = isoDate.split("-").map(Number);
++  return new Date(year, month - 1, day).getTime();
++}
++
++/**
++ * Week columns from a value per local day (keyed by its `localDayStart`), levels scaled
++ * against the busiest day shown. `total` sums only the days inside the grid.
++ */
++export function buildValueWeeks(input: {
++  readonly valueByDay: ReadonlyMap<number, number>;
++  readonly now: number;
++  readonly weeks: number;
++}): ActivityWeeks {
++  const weeks = Math.max(1, Math.floor(input.weeks));
++  const firstDayMs = activityGridStart(input.now, weeks);
++  const today = localDayStart(input.now);
++  const counts = new Map<number, number>();
++  let total = 0;
++  for (const [key, value] of input.valueByDay) {
++    const day = localDayStart(key);
++    if (day < firstDayMs || day > today || !(value > 0)) continue;
++    counts.set(day, (counts.get(day) ?? 0) + value);
++    total += value;
++  }
++  const max = Math.max(0, ...counts.values());
++  const columns: ActivityDay[][] = [];
++  let day = firstDayMs;
++  for (let week = 0; week < weeks; week += 1) {
++    const column: ActivityDay[] = [];
++    for (let weekday = 0; weekday < 7; weekday += 1) {
++      const count = counts.get(day) ?? 0;
++      const level =
++        count === 0 ? 0 : (Math.min(4, Math.max(1, Math.ceil((4 * count) / max))) as ActivityLevel);
++      column.push({ dayStartMs: day, count, level, future: day > today });
++      day = addDays(day, 1);
++    }
++    columns.push(column);
++  }
++  return { weeks: columns, firstDayMs, total };
++}
+diff --git a/apps/web/src/components/sidebar/useGitHubContributions.ts b/apps/web/src/components/sidebar/useGitHubContributions.ts
+new file mode 100644
+index 0000000000..8ef0d36efe
+--- /dev/null
++++ b/apps/web/src/components/sidebar/useGitHubContributions.ts
+@@ -0,0 +1,102 @@
++import { useEffect, useState } from "react";
++
++import {
++  GITHUB_CALENDAR_QUERY,
++  type GitHubContributionCalendar,
++} from "./githubContributions.logic";
++
++const REFRESH_MS = 15 * 60_000;
++const TOKEN_KEY = "t3code:sidebar-activity:github-token";
++
++export type GitHubContributionsState =
++  | { readonly status: "loading" }
++  | {
++      readonly status: "ready";
++      readonly login: string;
++      readonly calendar: GitHubContributionCalendar;
++    }
++  | { readonly status: "error"; readonly rejected: boolean };
++
++export function readGitHubToken(): string | null {
++  try {
++    return window.localStorage.getItem(TOKEN_KEY);
++  } catch {
++    return null;
++  }
++}
++
++export function writeGitHubToken(token: string | null): void {
++  try {
++    if (token === null) window.localStorage.removeItem(TOKEN_KEY);
++    else window.localStorage.setItem(TOKEN_KEY, token);
++  } catch {
++    // Storage can be blocked; the token then lasts until the window reloads.
++  }
++}
++
++async function fetchCalendar(
++  token: string,
++  signal: AbortSignal,
++): Promise<GitHubContributionsState> {
++  const response = await fetch("https://api.github.com/graphql", {
++    method: "POST",
++    headers: { Authorization: `bearer ${token}`, "Content-Type": "application/json" },
++    body: JSON.stringify({ query: GITHUB_CALENDAR_QUERY }),
++    signal,
++  });
++  if (response.status === 401) return { status: "error", rejected: true };
++  if (!response.ok) return { status: "error", rejected: false };
++  const body = (await response.json()) as {
++    data?: {
++      viewer?: {
++        login: string;
++        contributionsCollection: { contributionCalendar: GitHubContributionCalendar };
++      };
++    };
++  };
++  const viewer = body.data?.viewer;
++  if (viewer === undefined) return { status: "error", rejected: false };
++  return {
++    status: "ready",
++    login: viewer.login,
++    calendar: viewer.contributionsCollection.contributionCalendar,
++  };
++}
++
++/**
++ * The token owner's contribution calendar from GitHub, refreshed every 15 minutes while shown.
++ * Callers key the component by token, so a new token starts from loading.
++ */
++export function useGitHubContributions(token: string): GitHubContributionsState {
++  const [state, setState] = useState<GitHubContributionsState>({ status: "loading" });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- GitHub is an external system; poll it while the calendar is on screen.
++  useEffect(() => {
++    const controller = new AbortController();
++    const load = () => {
++      fetchCalendar(token, controller.signal).then(
++        (next) => {
++          // A failed refresh keeps the calendar already on screen, unless the token was rejected.
++          setState((previous) =>
++            next.status === "error" && !next.rejected && previous.status === "ready"
++              ? previous
++              : next,
++          );
++        },
++        () => {
++          if (!controller.signal.aborted) {
++            setState((previous) =>
++              previous.status === "ready" ? previous : { status: "error", rejected: false },
++            );
++          }
++        },
++      );
++    };
++    load();
++    const timer = window.setInterval(load, REFRESH_MS);
++    return () => {
++      controller.abort();
++      window.clearInterval(timer);
++    };
++  }, [token]);
++  return state;
++}
+diff --git a/apps/web/src/components/sidebar/useTokenActivity.ts b/apps/web/src/components/sidebar/useTokenActivity.ts
+new file mode 100644
+index 0000000000..4305cde646
+--- /dev/null
++++ b/apps/web/src/components/sidebar/useTokenActivity.ts
+@@ -0,0 +1,70 @@
++import { useEffect, useState } from "react";
++
++import { dayStartOf } from "./threadActivity.logic";
++
++// The t3+ home feed (~/Projects/t3plus/desktop/feed_server.py); its aiActivity is AI tokens
++// per day across providers.
++const FEED_URL = "http://127.0.0.1:4379/t3plus-home.json";
++const REFRESH_MS = 5 * 60_000;
++
++export interface TokenDay {
++  readonly total: number;
++  readonly providers: Readonly<Record<string, number>>;
++}
++
++export type TokenActivityState =
++  | { readonly status: "loading" }
++  | { readonly status: "ready"; readonly byDay: ReadonlyMap<number, TokenDay> }
++  | { readonly status: "error" };
++
++export function parseTokenActivity(body: unknown): ReadonlyMap<number, TokenDay> | null {
++  const raw = (body as { aiActivity?: unknown } | null)?.aiActivity;
++  if (!raw || typeof raw !== "object") return null;
++  const byDay = new Map<number, TokenDay>();
++  for (const [day, value] of Object.entries(raw)) {
++    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Array.isArray(value)) continue;
++    const total = value[0];
++    if (typeof total !== "number" || !Number.isFinite(total) || total < 0) continue;
++    const providers: Record<string, number> = {};
++    for (const [name, tokens] of Object.entries((value[1] ?? {}) as Record<string, unknown>)) {
++      if (typeof tokens === "number" && tokens > 0) providers[name.slice(0, 24)] = tokens;
++    }
++    byDay.set(dayStartOf(day), { total, providers });
++  }
++  return byDay;
++}
++
++/** AI tokens per local day from the t3+ feed, refreshed every 5 minutes while shown. */
++export function useTokenActivity(): TokenActivityState {
++  const [state, setState] = useState<TokenActivityState>({ status: "loading" });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the t3+ feed server is an external system; poll it while the view is on screen.
++  useEffect(() => {
++    const controller = new AbortController();
++    const load = () => {
++      fetch(FEED_URL, { cache: "no-store", credentials: "omit", signal: controller.signal })
++        .then((response) => (response.ok ? response.json() : null))
++        .then((body: unknown) => {
++          const byDay = parseTokenActivity(body);
++          // A failed refresh keeps the data already on screen.
++          setState((previous) =>
++            byDay
++              ? { status: "ready", byDay }
++              : previous.status === "ready"
++                ? previous
++                : { status: "error" },
++          );
++        })
++        .catch(() => {
++          if (controller.signal.aborted) return;
++          setState((previous) => (previous.status === "ready" ? previous : { status: "error" }));
++        });
++    };
++    load();
++    const timer = window.setInterval(load, REFRESH_MS);
++    return () => {
++      controller.abort();
++      window.clearInterval(timer);
++    };
++  }, []);
++  return state;
++}
+diff --git a/apps/web/src/state/threadActivity.ts b/apps/web/src/state/threadActivity.ts
+new file mode 100644
+index 0000000000..a08642e780
+--- /dev/null
++++ b/apps/web/src/state/threadActivity.ts
+@@ -0,0 +1,135 @@
++import { useAtomValue } from "@effect/atom-react";
++import { request } from "@t3tools/client-runtime/rpc";
++import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
++import { arrayElementsEqual, threadKey } from "@t3tools/client-runtime/state/entities";
++import { createEnvironmentQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
++import { hiddenThreadKeys } from "@t3tools/client-runtime/state/threads";
++import {
++  isListedThreadLineage,
++  ORCHESTRATION_V2_WS_METHODS,
++  type EnvironmentId,
++  type OrchestrationV2OlderSettledCursor,
++  type OrchestrationV2ThreadShell,
++} from "@t3tools/contracts";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import * as Option from "effect/Option";
++import { AsyncResult, Atom } from "effect/reactivity";
++
++import { environmentCatalog } from "../connection/catalog";
++import { connectionAtomRuntime } from "../connection/runtime";
++import { orchestrationEnvironment } from "./orchestration";
++import { serverEnvironment } from "./server";
++import { environmentThreadShells, olderSettledThreads } from "./threads";
++
++const OLDER_PAGE_SIZE = 50;
++// Bounds the first read for a very large history; the grid then undercounts its oldest weeks.
++const OLDER_MAX_PAGES = 40;
++
++const isTopLevel = (thread: {
++  readonly lineage: OrchestrationV2ThreadShell["lineage"];
++  readonly delegatedFrom?: unknown;
++}) => isListedThreadLineage(thread.lineage) && thread.delegatedFrom == null;
++
++const olderSettledInRange = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
++  label: "environment-data:orchestration:thread-activity-older-settled",
++  staleTimeMs: Number.POSITIVE_INFINITY,
++  execute: Effect.fn("ThreadActivity.readOlderSettled")(function* (input: {
++    readonly before: string;
++    readonly sinceMs: number;
++  }) {
++    const threads: OrchestrationV2ThreadShell[] = [];
++    let cursor: OrchestrationV2OlderSettledCursor = { settledAt: input.before };
++    for (let page = 0; page < OLDER_MAX_PAGES; page += 1) {
++      const result = yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
++        before: cursor,
++        limit: OLDER_PAGE_SIZE,
++        compactShell: true,
++        compactIds: true,
++      });
++      threads.push(...result.threads);
++      const last = result.threads.at(-1);
++      // Pages run newest settle first, and a thread settles after it is created, so once a page
++      // reaches back past the grid nothing older can fall inside it.
++      if (
++        last === undefined ||
++        last.settledAt === null ||
++        result.threads.length < OLDER_PAGE_SIZE ||
++        DateTime.toEpochMillis(last.settledAt) < input.sinceMs
++      ) {
++        break;
++      }
++      cursor = { settledAt: DateTime.formatIso(last.settledAt), threadId: last.id };
++    }
++    return threads;
++  }),
++});
++
++export interface ThreadActivityDates {
++  readonly createdAtMs: ReadonlyArray<number>;
++  readonly loading: boolean;
++}
++
++/** Creation times of the user's top-level threads, live, older settled and archived, from `sinceMs` on. */
++const threadActivityDatesAtom = Atom.family((sinceMs: number) =>
++  Atom.make((get): ThreadActivityDates => {
++    const byKey = new Map<string, number>();
++    let loading = false;
++
++    const hiddenLive = get(environmentThreadShells.hiddenThreadKeysAtom);
++    for (const thread of get(environmentThreadShells.quietThreadShellsAtom)) {
++      const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
++      if (!isTopLevel(thread) || hiddenLive.has(key)) continue;
++      byKey.set(key, Date.parse(thread.createdAt));
++    }
++
++    const loaded: Array<{
++      environmentId: EnvironmentId;
++      threads: ReadonlyArray<OrchestrationV2ThreadShell>;
++      hiddenTags: ReadonlyArray<string> | null;
++    }> = [];
++    for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
++      const threads: OrchestrationV2ThreadShell[] = [];
++      const cut = get(olderSettledThreads.olderSettledAtom(environmentId));
++      if (cut !== null && cut.beforeMs >= sinceMs) {
++        const older = get(
++          olderSettledInRange({ environmentId, input: { before: cut.before, sinceMs } }),
++        );
++        loading ||= older.waiting;
++        threads.push(...AsyncResult.getOrElse(older, () => []));
++      }
++      const archived = get(
++        orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} }),
++      );
++      loading ||= archived.waiting;
++      threads.push(...(AsyncResult.getOrElse(archived, () => null)?.threads ?? []));
++      loaded.push({
++        environmentId,
++        threads,
++        hiddenTags: get(serverEnvironment.hiddenThreadTagsAtom(environmentId)),
++      });
++    }
++
++    const hiddenLoaded = hiddenThreadKeys(loaded, hiddenLive);
++    for (const { environmentId, threads } of loaded) {
++      for (const thread of threads) {
++        const key = threadKey({ environmentId, threadId: thread.id });
++        if (!isTopLevel(thread) || hiddenLoaded.has(key) || byKey.has(key)) continue;
++        byKey.set(key, DateTime.toEpochMillis(thread.createdAt));
++      }
++    }
++
++    const createdAtMs = Array.from(byKey.values()).toSorted((a, b) => a - b);
++    const previous = Option.getOrUndefined(get.self<ThreadActivityDates>());
++    // Most shell changes are not new threads; keep the old array so the grid skips a render.
++    return previous !== undefined && arrayElementsEqual(previous.createdAtMs, createdAtMs)
++      ? previous.loading === loading
++        ? previous
++        : { createdAtMs: previous.createdAtMs, loading }
++      : { createdAtMs, loading };
++  }).pipe(Atom.withLabel(`thread-activity-dates:${sinceMs}`)),
++);
++
++export function useThreadActivityDates(sinceMs: number): ThreadActivityDates {
++  return useAtomValue(threadActivityDatesAtom(sinceMs));
++}
+diff --git a/vite.config.ts b/vite.config.ts
+index 21daca0387..f0722f2e64 100644
+--- a/vite.config.ts
++++ b/vite.config.ts
+@@ -354,6 +354,8 @@ export default defineConfig({
+     ignorePatterns: [
+       ".repos/**",
+       "infra/task-cache/vendor/**",
++      // t3+ build output, copied from ~/Projects/t3plus by desktop/sync-to-t3code.sh.
++      "apps/web/public/t3plus/content.*",
+       // Macroscope requires one glob per line; Markdown formatting corrupts it.
+       ".macroscope/ignore.md",
+       ".alchemy",
+@@ -392,6 +394,7 @@ export default defineConfig({
+       ".repos",
+       ".repos/**",
+       "infra/task-cache/vendor/**",
++      "apps/web/public/t3plus/content.*",
+       "dist",
+       "dist-electron",
+       "node_modules",

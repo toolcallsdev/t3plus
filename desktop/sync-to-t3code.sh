@@ -7,7 +7,7 @@ DEST="${T3CODE_DIR:-$ROOT/../t3code}/apps/web/public/t3plus"
 cd "$ROOT"
 npm run build
 mkdir -p "$DEST"
-cp dist/content.js dist/content.css "$DEST/"
+cp dist/content.js dist/content.css desktop/loader.js "$DEST/"
 rsync -a --delete dist/assets/ "$DEST/assets/"
 cp LICENSE "$DEST/LICENSE.txt"
 echo "t3+ copied to $DEST"

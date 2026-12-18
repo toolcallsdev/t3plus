@@ -127,18 +127,30 @@ These changes are on the `desktop` branch, which is the default branch here.
 
 ### Running it with the desktop app
 
-The desktop app has no extension support, so t3+ is bundled into a T3 Code
-custom-frontend build that loads it from `public/t3plus/` and stands in for the
-extension's `chrome.*` APIs. That build is the
-[`feat/thread-activity-graph` branch of toolcallsdev/t3code](https://github.com/toolcallsdev/t3code/tree/feat/thread-activity-graph).
-It also adds a GitHub-style activity card to the sidebar (T3 threads, GitHub
-contributions, AI tokens). Its README explains how to build it and load it with
-**View → Use Custom Frontend…**. The pieces here are the t3+ side:
+The desktop app can't run Chrome extensions, but it can load a custom frontend
+(**View → Use Custom Frontend…**). The t3+ frontend is T3 Code's own web app with t3+
+built in. It also adds a GitHub-style activity card to the sidebar (T3 threads,
+GitHub contributions, AI tokens) and a titlebar toggle for t3+.
+
+**Quick way:** download `t3plus-frontend-t3code-<version>.zip` from
+[Releases](https://github.com/toolcallsdev/t3plus/releases) for the T3 Code version in
+**About T3 Code**, unzip it, then choose **View → Use Custom Frontend…** and pick the
+`t3plus-frontend` folder. **View → Restore Bundled Frontend** switches back.
+
+**Build it for your version:** `desktop/build-frontend.sh` reads the version of the T3 Code
+app you have installed. It gets T3 Code's source at that release, applies
+`desktop/t3code-frontend.patch`, copies t3+ in and builds. It prints the folder to pick.
+Pass `latest` to build against the newest T3 Code release instead. You need git, Node and
+[Vite+](https://github.com/pingdotgg/t3code/blob/main/docs/operations/00_development.md)
+(`vp`). A custom frontend should match the installed app, so rebuild when T3 Code updates.
 
 | File | What it does |
 | --- | --- |
 | `desktop/feed_server.py` | serves the feeds on `127.0.0.1:4379` (`T3PLUS_FEED_DIR`, `T3PLUS_FEED_PORT`) |
 | `desktop/run_publishers.sh` | runs the feed publishers once; schedule it every couple of minutes (launchd, cron) |
+| `desktop/build-frontend.sh` | builds the custom frontend for your installed T3 Code (`T3CODE_DIR`, default `~/.t3plus/t3code`) |
+| `desktop/t3code-frontend.patch` | the changes to T3 Code's web app: t3+ loader hook, titlebar toggle, sidebar activity card |
+| `desktop/loader.js` | loads t3+ in the desktop app and stands in for the extension's `chrome.*` APIs |
 | `desktop/sync-to-t3code.sh` | builds t3+ and copies it into a T3 Code checkout (`T3CODE_DIR`, default `../t3code`) |
 
 `run_publishers.sh` needs [uv](https://docs.astral.sh/uv/) and T3's `t3` CLI. It reads
