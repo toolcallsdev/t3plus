@@ -89,6 +89,8 @@ export function botMetaText(feed, key) {
 export function createBotFeed({ area, fetchRemote }) {
   // The text last read from or written to the cache: an unchanged poll is not written again.
   let cachedText = null;
+  // The text a cache write is in flight for: a poll that arrives meanwhile does not write it again.
+  let writingText = null;
   async function readCache() {
     const value = (await area.get(STORAGE_KEYS.botFeedCache))?.[STORAGE_KEYS.botFeedCache];
     if (typeof value?.text !== "string") return null;
@@ -106,9 +108,23 @@ export function createBotFeed({ area, fetchRemote }) {
       }
       const parsed = response?.ok ? parseBotFeedText(response.text) : null;
       if (parsed) {
-        if (response.text !== cachedText) {
-          await area.set({ [STORAGE_KEYS.botFeedCache]: { text: response.text } });
-          cachedText = response.text;
+        // Best effort, not awaited: a fresh feed is shown even when storage is
+        // broken (a disk-full IndexedDB error used to freeze the widgets).
+        if (response.text !== cachedText && response.text !== writingText) {
+          const text = response.text;
+          writingText = text;
+          Promise.resolve()
+            .then(() => area.set({ [STORAGE_KEYS.botFeedCache]: { text } }))
+            .then(
+              () => {
+                cachedText = text;
+                if (writingText === text) writingText = null;
+              },
+              (error) => {
+                if (writingText === text) writingText = null;
+                console.warn("[t3+] bot feed cache write failed", error);
+              },
+            );
         }
         return parsed;
       }

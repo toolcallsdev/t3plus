@@ -347,6 +347,8 @@ export function createHomeFeed({ area, fetchRemote, endpoint = HOME_FEED_ENDPOIN
   const key = STORAGE_KEYS.homeFeedCache;
   // The text last read from or written to the cache: an unchanged poll is not written again.
   let cachedText = null;
+  // The text a cache write is in flight for: a poll that arrives meanwhile does not write it again.
+  let writingText = null;
   async function readCache() {
     const value = (await area.get(key))?.[key];
     if (typeof value?.text !== "string") return null;
@@ -365,9 +367,23 @@ export function createHomeFeed({ area, fetchRemote, endpoint = HOME_FEED_ENDPOIN
       }
       const parsed = response?.ok ? parseHomeFeedText(response.text) : null;
       if (parsed) {
-        if (response.text !== cachedText) {
-          await area.set({ [key]: { text: response.text } });
-          cachedText = response.text;
+        // Best effort, not awaited: a fresh feed is shown even when storage is
+        // broken (a disk-full IndexedDB error used to freeze the widgets).
+        if (response.text !== cachedText && response.text !== writingText) {
+          const text = response.text;
+          writingText = text;
+          Promise.resolve()
+            .then(() => area.set({ [key]: { text } }))
+            .then(
+              () => {
+                cachedText = text;
+                if (writingText === text) writingText = null;
+              },
+              (error) => {
+                if (writingText === text) writingText = null;
+                console.warn("[t3+] home feed cache write failed", error);
+              },
+            );
         }
         return parsed;
       }

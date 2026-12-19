@@ -19,66 +19,111 @@
     enabled = true;
   }
 
+  // One connection, reopened whenever it fails: the browser can close it (after a
+  // disk-full error, for one), and a cached dead connection used to leave storage
+  // broken until the page reloaded.
   var dbPromise = null;
+  function forgetDb(promise) {
+    if (dbPromise === promise) dbPromise = null;
+  }
   function openDb() {
     if (dbPromise) return dbPromise;
-    dbPromise = new Promise(function (resolve, reject) {
+    var opening = new Promise(function (resolve, reject) {
       var request = indexedDB.open("t3plus-desktop", 1);
       request.onupgradeneeded = function () {
         request.result.createObjectStore("local");
         request.result.createObjectStore("sync");
       };
       request.onsuccess = function () {
-        resolve(request.result);
+        var db = request.result;
+        db.onclose = function () {
+          forgetDb(opening);
+        };
+        db.onversionchange = function () {
+          forgetDb(opening);
+          try {
+            db.close();
+          } catch (_error) {
+            /* already closed */
+          }
+        };
+        resolve(db);
       };
       request.onerror = function () {
+        forgetDb(opening);
         reject(request.error);
       };
     });
-    return dbPromise;
+    dbPromise = opening;
+    return opening;
+  }
+
+  // Runs one transaction; if the connection is dead (transaction() throws, or the
+  // transaction errors or aborts), the next call opens a fresh one. A failure on a
+  // connection that was reused is retried once on a fresh connection.
+  function withTransaction(run) {
+    function attempt(retry) {
+      var current = openDb();
+      return current
+        .then(function (db) {
+          return new Promise(function (resolve, reject) {
+            var transaction;
+            try {
+              transaction = run(db, resolve);
+            } catch (error) {
+              reject(error);
+              return;
+            }
+            transaction.onerror = function () {
+              reject(transaction.error || new Error("IndexedDB transaction failed"));
+            };
+            transaction.onabort = function () {
+              reject(transaction.error || new Error("IndexedDB transaction aborted"));
+            };
+          });
+        })
+        .catch(function (error) {
+          forgetDb(current);
+          if (retry) return attempt(false);
+          throw error;
+        });
+    }
+    return attempt(true);
   }
 
   function readAll(area) {
-    return openDb().then(function (db) {
-      return new Promise(function (resolve, reject) {
-        var out = {};
-        var transaction = db.transaction(area, "readonly");
-        var cursor = transaction.objectStore(area).openCursor();
-        cursor.onsuccess = function () {
-          var entry = cursor.result;
-          if (!entry) return;
-          out[entry.key] = entry.value;
-          entry.continue();
-        };
-        transaction.oncomplete = function () {
-          resolve(out);
-        };
-        transaction.onerror = function () {
-          reject(transaction.error);
-        };
-      });
+    return withTransaction(function (db, resolve) {
+      var out = {};
+      var transaction = db.transaction(area, "readonly");
+      var cursor = transaction.objectStore(area).openCursor();
+      cursor.onsuccess = function () {
+        var entry = cursor.result;
+        if (!entry) return;
+        out[entry.key] = entry.value;
+        entry.continue();
+      };
+      transaction.oncomplete = function () {
+        resolve(out);
+      };
+      return transaction;
     });
   }
 
   function write(area, puts, deletes, clearAll) {
-    return openDb().then(function (db) {
-      return new Promise(function (resolve, reject) {
-        var transaction = db.transaction(area, "readwrite");
-        var store = transaction.objectStore(area);
-        if (clearAll) store.clear();
-        Object.keys(puts).forEach(function (key) {
-          store.put(puts[key], key);
-        });
-        deletes.forEach(function (key) {
-          store.delete(key);
-        });
-        transaction.oncomplete = function () {
-          resolve();
-        };
-        transaction.onerror = function () {
-          reject(transaction.error);
-        };
+    return withTransaction(function (db, resolve) {
+      var transaction = db.transaction(area, "readwrite");
+      var store = transaction.objectStore(area);
+      if (clearAll) store.clear();
+      Object.keys(puts).forEach(function (key) {
+        store.put(puts[key], key);
       });
+      deletes.forEach(function (key) {
+        store.delete(key);
+      });
+      transaction.oncomplete = function () {
+        resolve();
+      };
+      return transaction;
     });
   }
 
@@ -273,17 +318,17 @@
   // the glow back on.
   var SETTINGS_KEY = "t3plus.settings.v1";
   function seedSettings() {
-    return readAll("local").then(
-      function (all) {
+    // A failed read or write only skips the seed; t3+ still starts.
+    return readAll("local")
+      .then(function (all) {
         if (Object.prototype.hasOwnProperty.call(all, SETTINGS_KEY)) return undefined;
         var seed = {};
         seed[SETTINGS_KEY] = { version: 2, composerGradient: { enabled: false } };
         return write("local", seed, [], false);
-      },
-      function (error) {
+      })
+      .catch(function (error) {
         console.warn("[t3+] could not seed settings", error);
-      },
-    );
+      });
   }
 
   function stop() {
